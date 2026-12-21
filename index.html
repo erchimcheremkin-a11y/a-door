@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>дверь</title>
+    <style>
+        /* === базовые стили === */
+        * {
+            box-sizing: border-box;
+            font-family: 'Comic Sans MS', 'Comic Sans', cursive;
+            user-select: none;
+            -webkit-user-select: none;
+            -moz-user-select: none;
+            -ms-user-select: none;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #ffffff;
+            color: #000000;
+            overflow-x: hidden;
+            transition: height 0.5s;
+        }
+
+        /* === интерфейс === */
+        #ui-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 15px;
+            display: flex;
+            justify-content: space-between;
+            pointer-events: none;
+            z-index: 1000;
+            font-size: 14px;
+            text-transform: lowercase;
+        }
+
+        .ui-box {
+            background: #ffffff;
+            border: 1px solid #000000;
+            padding: 6px 12px;
+        }
+
+        /* === игровая зона === */
+        #game-container {
+            width: 100vw;
+            height: 100vh;
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+        }
+
+        /* === текст над дверью === */
+        #instruction {
+            font-size: 20px;
+            text-align: center;
+            pointer-events: none;
+            text-transform: lowercase;
+            padding: 0 20px;
+        }
+
+        /* === дверь === */
+        #door {
+            width: 120px;
+            height: 200px;
+            background: #ffffff;
+            border: 2px solid #000000;
+            cursor: pointer;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 10;
+            transition: left 0.3s ease-out, top 0.3s ease-out;
+        }
+
+        #door::after {
+            content: '';
+            width: 8px;
+            height: 8px;
+            background: #000000;
+            border-radius: 50%;
+            position: absolute;
+            right: 15px;
+            top: 50%;
+            transform: translateY(-50%);
+        }
+
+        /* === сообщение === */
+        #message {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: #ffffff;
+            border: 2px solid #000000;
+            padding: 15px 30px;
+            font-size: 18px;
+            display: none;
+            z-index: 2000;
+            text-align: center;
+            text-transform: lowercase;
+        }
+
+        /* === фальшивый ключ === */
+        .fake-key {
+            width: 30px;
+            height: 30px;
+            background: #ffffff;
+            border: 2px solid #000000;
+            border-radius: 50%;
+            position: absolute;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            z-index: 5;
+            transition: left 0.2s, top 0.2s;
+        }
+
+        /* === кнопка сдаться === */
+        #give-up-btn {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            background: #ffffff;
+            color: #000000;
+            border: 1px solid #000000;
+            padding: 8px 16px;
+            cursor: pointer;
+            font-size: 12px;
+            z-index: 1000;
+            font-family: 'Comic Sans MS', 'Comic Sans', cursive;
+            text-transform: lowercase;
+        }
+        #give-up-btn:hover { background: #000000; color: #ffffff; }
+
+        /* === скроллбар для 7 уровня === */
+        ::-webkit-scrollbar { width: 0; background: transparent; }
+    </style>
+</head>
+<body>
+
+    <!-- интерфейс -->
+    <div id="ui-overlay">
+        <div class="ui-box">fps: <span id="fps-counter">0</span></div>
+        <div class="ui-box">уровень: <span id="level-counter">1</span></div>
+    </div>
+
+    <!-- игровая зона -->
+    <div id="game-container">
+        <div id="instruction">пройди через дверь.</div>
+        <div id="door"></div>
+    </div>
+
+    <div id="message"></div>
+    <button id="give-up-btn" onclick="location.reload()">сдаться</button>
+
+    <script>
+        // === глобальные переменные ===
+        const door = document.getElementById('door');
+        const instruction = document.getElementById('instruction');
+        const message = document.getElementById('message');
+        const levelCounter = document.getElementById('level-counter');
+        const fpsCounter = document.getElementById('fps-counter');
+        
+        let currentLevel = 1;
+        let failCount = 0;
+        let activeIntervals = [];
+        let activeListeners = [];
+
+        // === система fps ===
+        let lastTime = performance.now();
+        let frames = 0;
+        function updateFPS() {
+            frames++;
+            let now = performance.now();
+            if (now - lastTime >= 1000) {
+                fpsCounter.textContent = frames;
+                frames = 0;
+                lastTime = now;
+            }
+            requestAnimationFrame(updateFPS);
+        }
+        updateFPS();
+
+        // === утилиты ===
+        function showMsg(text, duration = 2000) {
+            message.textContent = text;
+            message.style.display = 'block';
+            setTimeout(() => { message.style.display = 'none'; }, duration);
+        }
+
+        function clearLevel() {
+            activeIntervals.forEach(i => clearInterval(i));
+            activeIntervals = [];
+            activeListeners.forEach(l => window.removeEventListener(l.type, l.fn));
+            activeListeners = [];
+            
+            door.style.display = 'block';
+            door.style.opacity = '1';
+            door.style.width = '120px';
+            door.style.height = '200px';
+            door.style.position = 'relative';
+            door.style.top = '';
+            door.style.left = '';
+            door.style.transform = 'none';
+            door.style.transition = 'left 0.3s ease-out, top 0.3s ease-out';
+            door.onclick = null;
+            door.onmousemove = null;
+            door.oncontextmenu = null;
+            
+            document.body.style.height = '100vh';
+            window.scrollTo(0, 0);
+            
+            document.querySelectorAll('.fake-key').forEach(el => el.remove());
+        }
+
+        function nextLevel() {
+            clearLevel();
+            currentLevel++;
+            failCount = 0;
+            levelCounter.textContent = currentLevel;
+            if (currentLevel > 8) {
+                instruction.innerHTML = "ты прошел этот ад. обнови страницу, чтобы начать заново.";
+                door.style.display = 'none';
+                return;
+            }
+            setupLevel(currentLevel);
+        }
+
+        function fail(text) {
+            failCount++;
+            showMsg(text || "не-а! попробуй еще раз.");
+            if (failCount > 10) {
+                showMsg("подсказка: иногда нужно делать неочевидные вещи...", 4000);
+            }
+        }
+
+        function addListener(type, fn) {
+            window.addEventListener(type, fn);
+            activeListeners.push({type, fn});
+        }
+
+        // === настройка уровней ===
+        function setupLevel(level) {
+            instruction.innerHTML = "пройди через дверь.";
+            
+            door.style.position = 'relative';
+            door.style.top = '';
+            door.style.left = '';
+            door.style.transform = 'none';
+
+            switch(level) {
+                case 1: level1(); break;
+                case 2: level2(); break;
+                case 3: level3(); break;
+                case 4: level4(); break;
+                case 5: level5(); break;
+                case 6: level6(); break;
+                case 7: level7(); break;
+                case 8: level8(); break;
+            }
+        }
+
+        // --- уровень 1: обучение ---
+        function level1() {
+            instruction.innerHTML = "просто кликни на дверь.";
+            door.onclick = nextLevel;
+        }
+
+        // --- уровень 2: дверь убегает плавно ---
+        function level2() {
+            instruction.innerHTML = "кликни на дверь. (она немного стеснительная)";
+            
+            door.style.position = 'absolute';
+            door.style.top = '50%';
+            door.style.left = '50%';
+            door.style.transform = 'translate(-50%, -50%)';
+            
+            let isMoving = false;
+            
+            door.onmousemove = (e) => {
+                if (isMoving) return;
+                isMoving = true;
+                
+                // получаем текущую позицию двери
+                let rect = door.getBoundingClientRect();
+                let currentX = rect.left;
+                let currentY = rect.top;
+                
+                // случайная новая позиция (в пределах экрана)
+                let newX = Math.random() * (window.innerWidth - 150);
+                let newY = Math.random() * (window.innerHeight - 250);
+                
+                // убираем transform и ставим абсолютные координаты
+                door.style.transform = 'none';
+                door.style.left = newX + 'px';
+                door.style.top = newY + 'px';
+                
+                setTimeout(() => { isMoving = false; }, 300);
+            };
+            
+            door.onclick = nextLevel;
+        }
+
+        // --- уровень 3: легкий с подвохом ---
+        function level3() {
+            instruction.innerHTML = "это легкий уровень. кликни на <span id='text-door' style='color: #000000; text-decoration: underline; cursor: pointer; font-weight: bold; pointer-events: auto;'>дверь</span>.";
+            door.style.display = 'none';
+            
+            const textDoor = document.getElementById('text-door');
+            textDoor.onclick = (e) => {
+                e.stopPropagation();
+                nextLevel();
+            };
+            
+            door.onclick = () => fail("это же просто картинка, гений!");
+            door.style.display = 'block';
+            door.style.opacity = '0.3';
+        }
+
+        // --- уровень 4: замок и ключ ---
+        function level4() {
+            instruction.innerHTML = "дверь заперта. найди ключ!";
+            door.onclick = () => fail("она заперта! ищи ключ!");
+            
+            const fakeKey = document.createElement('div');
+            fakeKey.className = 'fake-key';
+            fakeKey.innerHTML = '🔑';
+            fakeKey.style.top = '30%';
+            fakeKey.style.left = '30%';
+            document.body.appendChild(fakeKey);
+            
+            fakeKey.onclick = () => {
+                fail("ага! попался! ключ был фальшивым.");
+                fakeKey.style.left = Math.random() * 80 + '%';
+                fakeKey.style.top = Math.random() * 80 + '%';
+            };
+
+            door.onclick = (e) => {
+                let rect = door.getBoundingClientRect();
+                let clickX = e.clientX - rect.left;
+                if (clickX > 90) {
+                    nextLevel();
+                } else {
+                    fail("тут нет замочной скважины. ищи ключ!");
+                }
+            };
+        }
+
+        // --- уровень 5: мигалка ---
+        function level5() {
+            instruction.innerHTML = "дверь невидима, но она мерцает. успей кликнуть!";
+            let visible = true;
+            let blinkInterval = setInterval(() => {
+                visible = !visible;
+                door.style.opacity = visible ? '1' : '0';
+                door.style.pointerEvents = visible ? 'auto' : 'none';
+            }, 150);
+            activeIntervals.push(blinkInterval);
+            
+            door.onclick = nextLevel;
+        }
+
+        // --- уровень 6: сжимающаяся ---
+        function level6() {
+            instruction.innerHTML = "легкий уровень! кликни на дверь.";
+            let size = 120;
+            door.onclick = () => {
+                if (size > 10) {
+                    size -= 20;
+                    door.style.width = size + 'px';
+                    door.style.height = (size * 1.6) + 'px';
+                    fail("дверь сжалась! она боится громких кликов.");
+                } else {
+                    nextLevel();
+                }
+            };
+        }
+
+        // --- уровень 7: ветер и скролл ---
+        function level7() {
+            instruction.innerHTML = "ветер! дверь улетает вниз! листай вниз и кликай!";
+            document.body.style.height = '400vh';
+            
+            door.style.position = 'absolute';
+            door.style.top = '100px';
+            door.style.left = '50%';
+            door.style.transform = 'translateX(-50%)';
+            door.style.transition = 'none';
+            
+            let doorY = 100;
+            let fallInterval = setInterval(() => {
+                doorY += 8;
+                door.style.top = doorY + 'px';
+                
+                if (doorY > document.body.scrollHeight - 200) {
+                    fail("дверь улетела в бездну! обновляй страницу.");
+                    doorY = 100;
+                    window.scrollTo(0, 0);
+                }
+            }, 30);
+            activeIntervals.push(fallInterval);
+
+            door.onclick = nextLevel;
+        }
+
+        // --- уровень 8: финал (правый клик) ---
+        function level8() {
+            instruction.innerHTML = "финал. кликни на дверь, чтобы закончить.";
+            
+            door.onclick = (e) => {
+                e.preventDefault();
+                fail("не-а! тут нужна правая кнопка мыши!");
+            };
+            
+            door.oncontextmenu = (e) => {
+                e.preventDefault();
+                nextLevel();
+            };
+        }
+
+        // === старт ===
+        setupLevel(1);
+    </script>
+</body>
+</html>
